@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/session-token";
 import { getDb, mongoEnabled } from "@/lib/mongo";
 import { decryptPii, emailHash, PII_FIELDS } from "@/lib/pii-crypto";
-import { sendCancellationRequestEmail, sendShippingUpdateEmail } from "@/lib/email";
+import { sendCancellationOutcomeEmail, sendCancellationRequestEmail, sendShippingUpdateEmail } from "@/lib/email";
 
 const ADMIN_EMAIL = "shane@allremotes.com.au";
 
@@ -140,7 +140,24 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           console.error(`Shipping email failed for ${id}:`, shippingEmailError);
         }
       }
-      return NextResponse.json({ ...updated, shippingEmailSent, shippingEmailError });
+      // Tell the customer once when staff resolve their cancellation request.
+      const newCrStatus = String(patchFields.cancellationRequest?.status || "");
+      let cancellationEmailSent: boolean | undefined;
+      if (
+        (prev as any).cancellationRequest?.status === "pending" &&
+        (newCrStatus === "approved" || newCrStatus === "rejected") &&
+        updated.customer?.email
+      ) {
+        const res = await sendCancellationOutcomeEmail({
+          to: updated.customer.email,
+          orderId: id,
+          customerName: updated.customer?.fullName || updated.customer?.name || "Customer",
+          approved: newCrStatus === "approved",
+        }).catch((e: any) => ({ success: false, error: e?.message }));
+        cancellationEmailSent = !!(res as any)?.success;
+        if (!cancellationEmailSent) console.error(`Cancellation outcome email failed for ${id}:`, (res as any)?.error);
+      }
+      return NextResponse.json({ ...updated, shippingEmailSent, shippingEmailError, cancellationEmailSent });
     }
 
     const orders = readOrdersFile();

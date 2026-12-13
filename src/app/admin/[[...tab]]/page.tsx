@@ -621,6 +621,19 @@ const AdminContent = () => {
             body: `Order ${o.id?.slice(0, 8)} \u2014 AU$${Number(o?.pricing?.total || 0).toFixed(2)}`,
             time: o.createdAt,
             tab: 'orders',
+            orderId: o.id,
+          });
+        }
+        // Pending cancellation requests need a manual decision — always surface them
+        if (o.cancellationRequest?.status === 'pending') {
+          notifs.push({
+            id: `cancel-${o.id}`,
+            type: 'order',
+            title: 'Cancellation Request',
+            body: `${o.customer?.fullName || o.customer?.email || 'Customer'} \u2014 Order ${o.id}`,
+            time: o.cancellationRequest.requestedAt || o.updatedAt,
+            tab: 'orders',
+            orderId: o.id,
           });
         }
       });
@@ -636,6 +649,7 @@ const AdminContent = () => {
             body: `${r.customerEmail} \u2014 ${r.id?.slice(0, 12)}`,
             time: r.createdAt,
             tab: 'returns',
+            returnId: r.id,
           });
         }
         if (r.status === 'approved' && r.trackingNumber) {
@@ -646,6 +660,7 @@ const AdminContent = () => {
             body: `${r.customerEmail} sent tracking: ${r.trackingNumber}`,
             time: r.updatedAt,
             tab: 'returns',
+            returnId: r.id,
           });
         }
       });
@@ -935,6 +950,8 @@ const AdminContent = () => {
           onNotifClick={(n) => {
             setNotifOpen(false);
             if (n.threadId) setOpenThreadId(n.threadId);
+            if (n.orderId) setViewOrderId(n.orderId);
+            if (n.returnId) setViewReturnId(n.returnId);
             setActiveTab(n.tab);
           }}
           onLogout={() => { logout(); router.push("/admin"); }}
@@ -1005,6 +1022,65 @@ const LabelCanvasEditorLazy = dynamic(() => import("../../../components/admin/La
 
 // Item name with a hover image preview. The <img> only mounts after the first
 // hover, so order rows never fetch images until the admin actually asks for one.
+// Pulls the exact Stripe fee for an order and shows the refund figure per the
+// cancellation policy (amount − original fee − refund fee). Refunds themselves
+// stay manual: this only calculates and links to the payment in Stripe.
+function RefundHelper({ orderId, onUse }: { orderId: string; onUse?: (amount: number) => void }) {
+  const [info, setInfo] = useState<any>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    setInfo(null);
+    setErr("");
+    fetch(`/api/admin/orders/refund-info?orderId=${encodeURIComponent(orderId)}`, { cache: "no-store" })
+      .then(async (r) => {
+        const data = await r.json().catch(() => null);
+        if (cancelled) return;
+        if (!r.ok) setErr(data?.error || "Failed to load Stripe payment");
+        else setInfo(data);
+      })
+      .catch((e) => !cancelled && setErr(e?.message || "Failed to load Stripe payment"));
+    return () => { cancelled = true; };
+  }, [orderId]);
+
+  if (err) return <p className="text-xs text-rose-600">Refund helper: {err}</p>;
+  if (!info) return <p className="text-xs text-neutral-400">Loading Stripe payment…</p>;
+  if (!info.stripe) return <p className="text-xs text-neutral-500">{info.reason}</p>;
+
+  const money = (n: number) => `AU$${n.toFixed(2)}`;
+  return (
+    <div className="rounded-lg border border-neutral-200 bg-white p-3 text-xs">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-neutral-600">
+        <span>Paid{info.paymentMethod ? ` (${info.paymentMethod})` : ""}</span><span className="text-right font-semibold text-neutral-900">{money(info.amount)}</span>
+        <span>Stripe fee (kept by Stripe)</span><span className="text-right">{info.fee === null ? "pending" : `− ${money(info.fee)}`}</span>
+        <span>Refund fee</span><span className="text-right">− {money(info.refundFee)}</span>
+        {info.alreadyRefunded > 0 && (<><span className="text-rose-600">Already refunded</span><span className="text-right text-rose-600">− {money(info.alreadyRefunded)}</span></>)}
+        <span className="border-t border-neutral-200 pt-1 font-bold text-neutral-900">Refund to customer</span>
+        <span className="border-t border-neutral-200 pt-1 text-right font-bold text-emerald-700">{info.suggestedRefund === null ? "fee not settled yet" : money(info.suggestedRefund)}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {info.suggestedRefund !== null && (
+          <button
+            type="button"
+            onClick={() => { navigator.clipboard?.writeText(info.suggestedRefund.toFixed(2)); onUse?.(info.suggestedRefund); }}
+            className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
+          >
+            {onUse ? "Use & copy amount" : "Copy amount"}
+          </button>
+        )}
+        <a
+          href={info.dashboardUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 font-semibold text-violet-700 hover:bg-violet-100"
+        >
+          Open payment in Stripe ↗
+        </a>
+      </div>
+    </div>
+  );
+}
+
 function ChannelLogo({ channel }: { channel?: string }) {
   if (channel === "ebay") {
     return (
@@ -1919,9 +1995,9 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
     const cr = order?.cancellationRequest;
     if (!cr) return;
     if (approve) {
-      if (!confirm(`Approve cancellation of order ${order.id}?\n\nYou must then process the refund MANUALLY in Stripe — deduct non-recoverable payment gateway processing and refund charges as per the cancellation policy. If the order was already pushed to Unleashed/Starshipit, recall it there too.`)) return;
+      if (!confirm(`Approve cancellation of order ${order.id}?\n\nThe customer will be emailed that it's cancelled. You must then process the refund MANUALLY in Stripe — use the refund helper amount (deducts gateway processing and refund charges). If the order was already pushed to Unleashed/Starshipit, recall it there too.`)) return;
     } else {
-      if (!confirm(`Reject the cancellation request for order ${order.id}? The order will continue to be fulfilled.`)) return;
+      if (!confirm(`Reject the cancellation request for order ${order.id}?\n\nThe customer will be emailed that it couldn't be cancelled, and the order will continue to be fulfilled.`)) return;
     }
     setSavingId(order.id);
     setError("");
@@ -1937,6 +2013,9 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
       if (!resp.ok) throw new Error(data?.error || "Failed to update order");
       setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...(data || {}), ...patch } : o)));
       setSelectedOrder((prev: any) => (prev && prev.id === order.id ? { ...prev, ...(data || {}), ...patch } : prev));
+      if (data?.cancellationEmailSent === false) {
+        alert(`Saved, but the customer email for ${order.id} failed to send — please notify them manually.`);
+      }
     } catch (err: any) {
       setError(err?.message || "Failed to update order");
     } finally {
@@ -3287,6 +3366,11 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                         </p>
                       )}
                     </div>
+                    {selectedOrder.cancellationRequest.status !== "rejected" && (
+                      <div className="w-full">
+                        <RefundHelper orderId={selectedOrder.id} />
+                      </div>
+                    )}
                     {selectedOrder.cancellationRequest.status === "pending" && (
                       <div className="flex gap-2">
                         <button
@@ -4666,6 +4750,7 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
   const [savingId, setSavingId] = useState<string | null>(null);
   const [selectedReturn, setSelectedReturn] = useState<any | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [returnSearch, setReturnSearch] = useState("");
 
   // Auto-open return modal when viewReturnId is set
   useEffect(() => {
@@ -4731,6 +4816,11 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
         return "bg-blue-50 text-blue-700 ring-blue-600/20";
       case "rejected":
         return "bg-rose-50 text-rose-700 ring-rose-600/20";
+      case "shipped":
+        return "bg-sky-50 text-sky-700 ring-sky-600/20";
+      case "received":
+        return "bg-violet-50 text-violet-700 ring-violet-600/20";
+      case "refunded":
       case "completed":
         return "bg-emerald-50 text-emerald-700 ring-emerald-600/20";
       case "cancelled":
@@ -4764,6 +4854,15 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
   };
 
   const pendingCount = returns.filter((r) => r.status === "pending").length;
+  const q = returnSearch.trim().toLowerCase();
+  const visibleReturns = q
+    ? returns.filter((r) =>
+        [r.id, r.orderId, r.customerEmail, r.customerName, r.trackingNumber, ...(r.items || []).map((i: any) => i.productName)]
+          .some((v) => String(v || "").toLowerCase().includes(q))
+      )
+    : returns;
+  const openOrder = (orderId: string) =>
+    window.dispatchEvent(new CustomEvent("switchAdminTab", { detail: { tab: "orders", viewOrderId: orderId } }));
 
   return (
     <div className="animate-in fade-in duration-300">
@@ -4780,6 +4879,13 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
           <p className="mt-1 text-sm text-neutral-500">Manage customer return requests.</p>
         </div>
         <div className="flex items-center gap-3">
+          <input
+            type="text"
+            value={returnSearch}
+            onChange={(e) => setReturnSearch(e.target.value)}
+            placeholder="Search return, order, customer, tracking…"
+            className="w-64 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm shadow-sm placeholder:text-neutral-400 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+          />
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
@@ -4817,13 +4923,13 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
             <span className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-neutral-300 border-t-neutral-600" />
             Loading returns...
           </div>
-        ) : returns.length === 0 ? (
+        ) : visibleReturns.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center text-center">
             <span className="mb-3 flex h-16 w-16 items-center justify-center rounded-xl bg-neutral-100 text-2xl font-bold text-neutral-400">
               ↩️
             </span>
             <p className="text-sm font-semibold text-neutral-900">No return requests</p>
-            <p className="mt-1 text-sm text-neutral-500">When customers request returns, they will appear here.</p>
+            <p className="mt-1 text-sm text-neutral-500">{q ? "No returns match your search." : "When customers request returns, they will appear here."}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -4841,7 +4947,7 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
-                {returns.map((r) => (
+                {visibleReturns.map((r) => (
                   <tr key={r.id} className="transition-colors hover:bg-neutral-50/50">
                     <td className="px-6 py-4">
                       <span className="inline-flex items-center rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-mono font-medium text-neutral-600">
@@ -4852,7 +4958,14 @@ function AdminReturns({ viewReturnId, setViewReturnId }: { viewReturnId: string 
                       {new Date(r.createdAt || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                     </td>
                     <td className="px-6 py-4">
-                      <span className="text-xs font-mono text-neutral-500">#{r.orderId}</span>
+                      <button
+                        type="button"
+                        onClick={() => openOrder(r.orderId)}
+                        className="text-xs font-mono text-blue-600 underline-offset-2 hover:underline"
+                        title="Open order"
+                      >
+                        #{r.orderId}
+                      </button>
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-medium text-neutral-900">{r.customerEmail || "Unknown"}</div>
@@ -4950,7 +5063,17 @@ function ReturnDetailModal({
             <div className="rounded-xl bg-neutral-50 p-4">
               <h4 className="text-sm font-bold text-neutral-700 mb-2">Order Information</h4>
               <div className="space-y-1 text-sm">
-                <p><strong>Order ID:</strong> {returnRequest.orderId}</p>
+                <p>
+                  <strong>Order ID:</strong>{" "}
+                  <button
+                    type="button"
+                    onClick={() => { onClose(); window.dispatchEvent(new CustomEvent("switchAdminTab", { detail: { tab: "orders", viewOrderId: returnRequest.orderId } })); }}
+                    className="font-mono text-blue-600 hover:underline"
+                    title="Open order"
+                  >
+                    {returnRequest.orderId}
+                  </button>
+                </p>
                 <p><strong>Order Date:</strong> {new Date(returnRequest.orderDate).toLocaleDateString()}</p>
                 <p><strong>Customer:</strong> {returnRequest.customerEmail}</p>
                 {returnRequest.customerName && <p><strong>Name:</strong> {returnRequest.customerName}</p>}
@@ -5046,6 +5169,12 @@ function ReturnDetailModal({
                     className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
                     placeholder={totalItemValue.toFixed(2)}
                   />
+                  <div className="mt-2">
+                    <RefundHelper orderId={returnRequest.orderId} onUse={(amt) => setRefundAmount(amt)} />
+                  </div>
+                  <p className="mt-1 text-[11px] text-neutral-500">
+                    Faulty goods under the Australian Consumer Law may require a full refund — check before deducting fees.
+                  </p>
                 </div>
               )}
             </div>

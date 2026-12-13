@@ -12,6 +12,8 @@ interface NotificationItem {
   time: string;
   tab: string;
   threadId?: string;
+  orderId?: string;
+  returnId?: string;
 }
 
 interface AdminHeaderProps {

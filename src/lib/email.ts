@@ -543,6 +543,49 @@ export async function sendCancellationRequestEmail({
   });
 }
 
+// Tells the customer the outcome of their cancellation request
+export async function sendCancellationOutcomeEmail({
+  to,
+  orderId,
+  customerName,
+  approved,
+}: {
+  to: string;
+  orderId: string;
+  customerName: string;
+  approved: boolean;
+}) {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.allremotes.com.au';
+  const content = approved
+    ? `
+    <h2>Your Order Has Been Cancelled</h2>
+    <p>Hi ${customerName},</p>
+    <p>Your cancellation request for order <strong>#${orderId}</strong> has been approved and the order has been cancelled.</p>
+    ${emailInfoBox(`
+      Your refund will be processed manually by our team to your original payment method. As per our
+      cancellation policy, the refund is the amount paid <strong>minus non-recoverable payment gateway processing and refund charges</strong>.
+      Please allow 5–10 business days for the funds to appear.
+    `)}
+    ${emailCta(`${siteUrl}/cancellation-policy`, 'View Cancellation Policy')}
+  `
+    : `
+    <h2>Update on Your Cancellation Request</h2>
+    <p>Hi ${customerName},</p>
+    <p>Unfortunately we were unable to cancel order <strong>#${orderId}</strong> — it had already been packed or dispatched by the time your request was reviewed.</p>
+    ${emailInfoBox(`
+      Your order will be delivered as normal. If you no longer want it once it arrives, please follow our
+      standard returns procedure.
+    `, BRAND.amber)}
+    ${emailCta(`${siteUrl}/return-policy`, 'View Returns Policy')}
+  `;
+
+  return sendEmail({
+    to,
+    subject: approved ? `Order #${orderId} Cancelled` : `Cancellation Request Update - Order #${orderId}`,
+    html: baseTemplate(content, approved ? 'Order Cancelled' : 'Cancellation Update'),
+  });
+}
+
 // New order notification for admin
 export async function sendNewOrderNotification({
   to,
