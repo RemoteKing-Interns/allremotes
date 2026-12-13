@@ -77,7 +77,7 @@ const OrdersActivity = () => {
   const getStatusClass = (status) => {
     const normalized = String(status || "pending").toLowerCase();
     if (normalized === "pending" || normalized === "open") return tw.badgePending;
-    if (normalized === "processing") return tw.badgeProcessing;
+    if (normalized === "processing" || normalized === "hold") return tw.badgeProcessing;
     if (normalized === "shipped") return tw.badgeShipped;
     if (normalized === "delivered" || normalized === "resolved") return tw.badgeDelivered;
     if (normalized === "cancelled" || normalized === "closed") return tw.badgeCancelled;
@@ -130,7 +130,7 @@ const OrdersActivity = () => {
   const canCancelOrder = (order) => {
     const status = String(order.status || "").toLowerCase();
     // Cannot cancel once shipped or beyond
-    return status === "" || status === "pending" || status === "processing" || status === "open";
+    return status === "" || status === "pending" || status === "processing" || status === "open" || status === "hold";
   };
 
   const canMarkReceived = (order) => {
@@ -179,7 +179,7 @@ const OrdersActivity = () => {
                         getStatusClass(order.status || "pending"),
                       )}
                     >
-                      {order.status || "Pending"}
+                      {String(order.status || "").toLowerCase() === "hold" ? "Processing" : order.status || "Pending"}
                     </span>
                   </div>
                   

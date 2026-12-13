@@ -162,7 +162,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 // staff review the request and process any refund manually. Ownership is
 // verified by matching the customer email against the order (same trust
 // level as the existing order lookup).
-const CANCELLABLE_STATUSES = new Set(["", "pending", "processing", "open", "paid"]);
+const CANCELLABLE_STATUSES = new Set(["", "pending", "processing", "open", "paid", "hold"]);
 const POST_SHIP_STATUSES = new Set(["shipped", "delivered", "customer_received"]);
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {

@@ -1067,6 +1067,8 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [commentsModalOrder, setCommentsModalOrder] = useState<any>(null);
+  const [commentDraft, setCommentDraft] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [sendingConfirmation, setSendingConfirmation] = useState(false);
   const [otherActionsOpen, setOtherActionsOpen] = useState(false);
@@ -1942,14 +1944,51 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
     }
   };
 
+  // Internal order comments — stored on the order as orderComments[], shared
+  // with staff only (never customer-facing).
+  const patchOrderComments = async (order: any, comments: any[]) => {
+    setSavingId(order.id);
+    setError("");
+    try {
+      const resp = await fetch(`/api/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ orderComments: comments }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(data?.error || "Failed to save comment");
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, orderComments: comments } : o)));
+      setCommentsModalOrder((prev: any) => (prev && prev.id === order.id ? { ...prev, orderComments: comments } : prev));
+      setCommentDraft("");
+    } catch (err: any) {
+      setError(err?.message || "Failed to save comment");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const saveOrderComment = async (order: any, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    await patchOrderComments(order, [...(order.orderComments || []), { text: trimmed, at: new Date().toISOString() }]);
+  };
+
+  const deleteOrderComment = async (order: any, idx: number) => {
+    await patchOrderComments(order, (order.orderComments || []).filter((_: any, i: number) => i !== idx));
+  };
+
   // ── Unleashed helpers ──────────────────────────────────────────────────────
 
   const getGroupSelection = (groupLabel: string, groupOrders: any[]): Set<string> => {
     if (groupSelections[groupLabel]) return groupSelections[groupLabel];
-    // Default: select all orders that have NOT already been pushed in this group
+    // Default: select all orders that have NOT already been pushed in this group.
+    // On-hold and cancelled orders are never auto-selected — they should not be
+    // fulfilled without a deliberate human decision.
     const pushedIds = new Set(unleashedPushState[groupLabel]?.pushedOrderIds || []);
     const defaultSelected = new Set(
-      groupOrders.filter((o) => !pushedIds.has(o.id)).map((o) => o.id)
+      groupOrders
+        .filter((o) => !pushedIds.has(o.id) && !["hold", "cancelled"].includes(String(o.status || "").toLowerCase()))
+        .map((o) => o.id)
     );
     return defaultSelected;
   };
@@ -2144,6 +2183,8 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
     if (orderStatusFilter !== "all") {
       if (orderStatusFilter === "processing") {
         if (o.status && o.status !== "processing") return false;
+      } else if (orderStatusFilter === "cancellation_requested") {
+        if (o.cancellationRequest?.status !== "pending") return false;
       } else if (o.status !== orderStatusFilter) return false;
     }
     if (orderChannelFilter !== "all") {
@@ -2230,7 +2271,9 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
             <option value="shipped">Shipped</option>
             <option value="delivered">Delivered</option>
             <option value="customer_received">Customer Received</option>
+            <option value="hold">On Hold</option>
             <option value="cancelled">Cancelled</option>
+            <option value="cancellation_requested">Cancellation Requested</option>
           </select>
           <select
             value={orderChannelFilter}
@@ -2316,6 +2359,36 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                   <span className="font-semibold text-slate-600">{untrackedCount}</span>
                   <span className="text-neutral-500">untracked</span>
                 </span>
+                {(() => {
+                  const holdCount = filteredOrders.filter((o: any) => o.status === 'hold').length;
+                  const cancelReqCount = filteredOrders.filter((o: any) => o.cancellationRequest?.status === 'pending').length;
+                  return (
+                    <>
+                      {holdCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setOrderStatusFilter('hold')}
+                          className="inline-flex items-center gap-2 rounded-lg bg-slate-100 border border-slate-300 px-3 py-2 text-sm hover:bg-slate-200 transition"
+                          title="Show on-hold orders"
+                        >
+                          <span className="font-semibold text-slate-700">{holdCount}</span>
+                          <span className="text-slate-600">on hold</span>
+                        </button>
+                      )}
+                      {cancelReqCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setOrderStatusFilter('cancellation_requested')}
+                          className="inline-flex items-center gap-2 rounded-lg bg-amber-100 border border-amber-300 px-3 py-2 text-sm hover:bg-amber-200 transition animate-pulse"
+                          title="Show orders with pending cancellation requests"
+                        >
+                          <span className="font-semibold text-amber-800">{cancelReqCount}</span>
+                          <span className="text-amber-700">cancellation request{cancelReqCount !== 1 ? 's' : ''}</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             );
           })()}
@@ -2619,7 +2692,7 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                         return (
                           <tr
                             key={o.id}
-                            className={`transition-colors hover:bg-neutral-50/50 cursor-pointer ${pushed ? "bg-violet-50/30" : ""}`}
+                            className={`transition-colors hover:bg-neutral-50/50 cursor-pointer ${o.status === "hold" ? "bg-slate-100/70" : pushed ? "bg-violet-50/30" : ""}`}
                             onClick={() => setSelectedOrder(o)}
                           >
                             {/* Per-order checkbox */}
@@ -2710,6 +2783,8 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                                       ? "bg-blue-50 text-blue-700 hover:bg-blue-100 ring-blue-600/20"
                                       : o.status === "cancelled"
                                       ? "bg-rose-50 text-rose-700 hover:bg-rose-100 ring-rose-600/20"
+                                      : o.status === "hold"
+                                      ? "bg-slate-100 text-slate-700 hover:bg-slate-200 ring-slate-600/20"
                                       : "bg-amber-50 text-amber-700 hover:bg-amber-100 ring-amber-600/20"
                                   }`}
                                   value={o.status || "processing"}
@@ -2720,10 +2795,29 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                                   <option value="shipped">Shipped</option>
                                   <option value="delivered">Delivered</option>
                                   <option value="customer_received">Received by Customer</option>
+                                  <option value="hold">On Hold</option>
                                   <option value="cancelled">Cancelled</option>
                                 </select>
                                 <div className="pointer-events-none absolute right-3 opacity-50">▾</div>
                               </div>
+                              {/* Comments — internal staff notes, e.g. why an order is on hold */}
+                              <button
+                                type="button"
+                                onClick={() => setCommentsModalOrder(o)}
+                                title={(o.orderComments?.length ? `${o.orderComments.length} comment${o.orderComments.length !== 1 ? "s" : ""}` : "Add a comment")}
+                                className={`relative ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full border text-sm transition ${
+                                  o.orderComments?.length
+                                    ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                                    : "border-neutral-200 bg-white text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+                                }`}
+                              >
+                                💬
+                                {o.orderComments?.length > 0 && (
+                                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
+                                    {o.orderComments.length}
+                                  </span>
+                                )}
+                              </button>
                             </td>
                           </tr>
                         );
@@ -2736,6 +2830,84 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
           </div>
         )}
       </div>
+
+      {/* ── Order Comments Modal ── */}
+      {commentsModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => { setCommentsModalOrder(null); setCommentDraft(""); }}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl bg-white shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-neutral-200 bg-amber-50 px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-neutral-900">Order Comments</h2>
+                <p className="mt-0.5 text-xs text-neutral-500">#{commentsModalOrder.id} · internal notes, never shown to customers</p>
+              </div>
+              <button
+                onClick={() => { setCommentsModalOrder(null); setCommentDraft(""); }}
+                className="rounded-full p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto px-6 py-4 space-y-3">
+              {(commentsModalOrder.orderComments || []).length === 0 ? (
+                <p className="text-sm text-neutral-400 text-center py-4">No comments yet — e.g. why this order is on hold.</p>
+              ) : (
+                (commentsModalOrder.orderComments || []).map((c: any, idx: number) => (
+                  <div key={idx} className="flex items-start gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-neutral-800 whitespace-pre-wrap break-words">{c.text}</p>
+                      <p className="mt-1 text-[11px] text-neutral-400">{c.at ? new Date(c.at).toLocaleString() : ""}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteOrderComment(commentsModalOrder, idx)}
+                      disabled={savingId === commentsModalOrder.id}
+                      className="shrink-0 rounded p-1 text-neutral-300 hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40"
+                      title="Delete comment"
+                    >
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="border-t border-neutral-200 px-6 py-4">
+              <textarea
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                placeholder="Add a comment — e.g. 'On hold: customer asked to change address, waiting for reply'"
+                rows={2}
+                className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-100"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) saveOrderComment(commentsModalOrder, commentDraft);
+                }}
+              />
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-[11px] text-neutral-400">Ctrl+Enter to save</span>
+                <button
+                  type="button"
+                  onClick={() => saveOrderComment(commentsModalOrder, commentDraft)}
+                  disabled={!commentDraft.trim() || savingId === commentsModalOrder.id}
+                  className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-white hover:bg-amber-600 disabled:opacity-40"
+                >
+                  {savingId === commentsModalOrder.id ? "Saving…" : "Add Comment"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Unleashed Push Modal ── */}
       {unleashedModal && (
@@ -3153,6 +3325,7 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                     selectedOrder.status === 'delivered' ? 'bg-emerald-100 text-emerald-700' :
                     selectedOrder.status === 'shipped' ? 'bg-blue-100 text-blue-700' :
                     selectedOrder.status === 'cancelled' ? 'bg-rose-100 text-rose-700' :
+                    selectedOrder.status === 'hold' ? 'bg-slate-200 text-slate-700' :
                     'bg-amber-100 text-amber-700'
                   }`}>
                     {selectedOrder.status || 'Processing'}
