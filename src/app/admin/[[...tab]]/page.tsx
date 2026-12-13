@@ -13,6 +13,7 @@ import AdminLogs from "../../../components/admin/AdminLogs";
 import ChannelManager from "../../../components/admin/ChannelManager";
 import DocumentDesign from "../../../components/admin/DocumentDesign";
 import AdminPrinterSettings from "../../../components/admin/AdminPrinterSettings";
+import PrinterStatusBadge from "../../../components/admin/PrinterStatusBadge";
 import LabelTemplatesSection from "../../../components/admin/LabelTemplatesSection";
 import dynamic from "next/dynamic";
 import AdminSidebar from "../../../components/admin/shell/AdminSidebar";
@@ -1910,6 +1911,37 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
     }
   };
 
+  // Cancellation requests are always resolved manually: approving sets the order
+  // to cancelled, but the refund itself is processed by staff in Stripe.
+  const resolveCancellation = async (order: any, approve: boolean) => {
+    const cr = order?.cancellationRequest;
+    if (!cr) return;
+    if (approve) {
+      if (!confirm(`Approve cancellation of order ${order.id}?\n\nYou must then process the refund MANUALLY in Stripe — deduct non-recoverable payment gateway processing and refund charges as per the cancellation policy. If the order was already pushed to Unleashed/Starshipit, recall it there too.`)) return;
+    } else {
+      if (!confirm(`Reject the cancellation request for order ${order.id}? The order will continue to be fulfilled.`)) return;
+    }
+    setSavingId(order.id);
+    setError("");
+    try {
+      const cancellationRequest = { ...cr, status: approve ? "approved" : "rejected", resolvedAt: new Date().toISOString() };
+      const patch: Record<string, any> = approve ? { status: "cancelled", cancellationRequest } : { cancellationRequest };
+      const resp = await fetch(`/api/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(data?.error || "Failed to update order");
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...(data || {}), ...patch } : o)));
+      setSelectedOrder((prev: any) => (prev && prev.id === order.id ? { ...prev, ...(data || {}), ...patch } : prev));
+    } catch (err: any) {
+      setError(err?.message || "Failed to update order");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   // ── Unleashed helpers ──────────────────────────────────────────────────────
 
   const getGroupSelection = (groupLabel: string, groupOrders: any[]): Set<string> => {
@@ -2149,6 +2181,7 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
           <p className="mt-1 text-sm text-neutral-500">Manage and track customer orders.</p>
         </div>
         <div className="flex items-center gap-2">
+          <PrinterStatusBadge />
           <button
             type="button"
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700"
@@ -2509,28 +2542,22 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                               if (!confirm(msg)) return;
                               setBulkShipping(true);
                               let shippedCount = 0;
+                              let emailedCount = 0;
+                              let emailFailedCount = 0;
                               for (const order of untrackedOrders) {
                                 try {
                                   const now = new Date().toISOString();
-                                  await fetch(`/api/orders/${order.id}`, {
+                                  const resp = await fetch(`/api/orders/${order.id}`, {
                                     method: 'PATCH',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify({ status: 'shipped', shippedAt: now }),
                                   });
-                                  // Only email website orders, not eBay
-                                  if (order.channel !== 'ebay') {
-                                    await fetch('/api/orders/send-emails', {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({
-                                        type: 'shipping',
-                                        orderId: order.id,
-                                        customerEmail: order.customer?.email,
-                                        customerName: order.customer?.fullName,
-                                        status: 'Shipped',
-                                        estimatedDelivery: '6-8 business days',
-                                      }),
-                                    }).catch(() => {});
+                                  const data = await resp.json().catch(() => null);
+                                  if (!resp.ok) throw new Error(data?.error || 'PATCH failed');
+                                  if (data?.shippingEmailSent === true) emailedCount++;
+                                  else if (data?.shippingEmailSent === false) {
+                                    emailFailedCount++;
+                                    console.error(`Shipping email failed for ${order.id}:`, data.shippingEmailError);
                                   }
                                   shippedCount++;
                                 } catch (err) {
@@ -2541,7 +2568,7 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                               setBulkShipping(false);
                               if (shippedCount > 0) {
                                 activityLogger.action('orders_bulk_shipped', { count: shippedCount, groupLabel });
-                                alert(`${shippedCount} order${shippedCount !== 1 ? 's' : ''} marked as shipped.`);
+                                alert(`${shippedCount} order${shippedCount !== 1 ? 's' : ''} marked as shipped, ${emailedCount} customer email${emailedCount !== 1 ? 's' : ''} sent${emailFailedCount ? `, ${emailFailedCount} email(s) failed` : ''}.`);
                               }
                             } else {
                               alert('No orders to ship. Select orders that are not already shipped.');
@@ -2610,6 +2637,9 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                                 <ChannelLogo channel={o.channel} />
                                 {!isOrderPaid(o) && (
                                   <span title="Payment not received" className="rounded bg-rose-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-rose-700">Awaiting Payment</span>
+                                )}
+                                {o.cancellationRequest?.status === "pending" && (
+                                  <span title={`Cancellation requested ${o.cancellationRequest.requestedAt ? new Date(o.cancellationRequest.requestedAt).toLocaleString() : ""}`} className="rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-700">Cancel Requested</span>
                                 )}
                                 {Array.isArray(o.items) && o.items.some((it: any) => !it?.sku || String(it.sku) === String(it?.externalId)) && (
                                   <span title="Missing SKUs">
@@ -3058,6 +3088,55 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
             </div>
 
             <div className="space-y-3">
+              {/* Cancellation request — approval and refund are always manual */}
+              {selectedOrder.cancellationRequest && (
+                <div className={`rounded-lg border p-4 ${
+                  selectedOrder.cancellationRequest.status === "pending"
+                    ? "border-amber-300 bg-amber-50"
+                    : selectedOrder.cancellationRequest.status === "approved"
+                    ? "border-emerald-300 bg-emerald-50"
+                    : "border-neutral-300 bg-neutral-50"
+                }`}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-neutral-900">
+                        Cancellation Request — {selectedOrder.cancellationRequest.status}
+                      </p>
+                      <p className="mt-0.5 text-xs text-neutral-600">
+                        Requested {selectedOrder.cancellationRequest.requestedAt ? new Date(selectedOrder.cancellationRequest.requestedAt).toLocaleString() : ""}
+                        {selectedOrder.cancellationRequest.resolvedAt ? ` · Resolved ${new Date(selectedOrder.cancellationRequest.resolvedAt).toLocaleString()}` : ""}
+                      </p>
+                      {selectedOrder.cancellationRequest.note && (
+                        <p className="mt-1 text-xs text-neutral-700">Customer note: {selectedOrder.cancellationRequest.note}</p>
+                      )}
+                      {selectedOrder.cancellationRequest.status === "pending" && (
+                        <p className="mt-1 text-xs font-semibold text-amber-800">
+                          Refunds are processed manually in Stripe, minus non-recoverable gateway processing and refund charges.
+                        </p>
+                      )}
+                    </div>
+                    {selectedOrder.cancellationRequest.status === "pending" && (
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => resolveCancellation(selectedOrder, true)}
+                          disabled={savingId === selectedOrder.id}
+                          className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          Approve Cancellation
+                        </button>
+                        <button
+                          onClick={() => resolveCancellation(selectedOrder, false)}
+                          disabled={savingId === selectedOrder.id}
+                          className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-100 disabled:opacity-60"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Order Info */}
               <div className="grid grid-cols-4 gap-3 rounded-lg bg-neutral-50 p-3">
                 <div>
@@ -4106,24 +4185,8 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(patchBody),
                     });
+                    const respData = await resp.json().catch(() => null);
                     if (!resp.ok) throw new Error('Failed to update order');
-
-                    // Send shipping email only for new ship + non-marketplace
-                    if (!isAlreadyShipped && !isEbay && !isTemu) {
-                      await fetch('/api/orders/send-emails', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          type: 'shipping',
-                          orderId: shipOrderModal.order.id,
-                          customerEmail: shipOrderModal.order.customer?.email,
-                          customerName: shipOrderModal.order.customer?.fullName,
-                          trackingNumber: shipOrderModal.trackingNumber.trim(),
-                          carrier: shipOrderModal.carrier.trim(),
-                          trackingLink,
-                        }),
-                      }).catch(() => {});
-                    }
 
                     // Push the tracking number to TEMU so the marketplace
                     // order flips to shipped there too.
@@ -4159,7 +4222,11 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                         ? 'Order marked as shipped (no email — eBay order).'
                         : isTemu
                           ? 'Order marked as shipped (no email — TEMU order).' + temuNote
-                          : 'Order marked as shipped and tracking email sent to customer.');
+                          : respData?.shippingEmailSent === true
+                            ? 'Order marked as shipped and tracking email sent to customer.'
+                            : respData?.shippingEmailSent === false
+                              ? `Order marked as shipped, but the customer email failed: ${respData.shippingEmailError || 'unknown error'}`
+                              : 'Order marked as shipped (email already sent previously or no customer address).');
                   } catch (err: any) {
                     alert('Failed to update: ' + (err?.message || 'Unknown error'));
                     setShipOrderModal({ ...shipOrderModal, sending: false });
@@ -4346,31 +4413,25 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                   }
                   setBulkShipping(true);
                   let shippedCount = 0;
+                  let emailedCount = 0;
+                  let emailFailedCount = 0;
+                  const trackEmailResult = (data: any) => {
+                    if (data?.shippingEmailSent === true) emailedCount++;
+                    else if (data?.shippingEmailSent === false) emailFailedCount++;
+                  };
 
                   // Ship untracked orders
                   for (const order of bulkShipModal.untrackedOrders) {
                     try {
                       const now = new Date().toISOString();
-                      await fetch(`/api/orders/${order.id}`, {
+                      const resp = await fetch(`/api/orders/${order.id}`, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ status: 'shipped', shippedAt: now }),
                       });
-                      // Only email website orders, not eBay
-                      if (order.channel !== 'ebay') {
-                        await fetch('/api/orders/send-emails', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            type: 'shipping',
-                            orderId: order.id,
-                            customerEmail: order.customer?.email,
-                            customerName: order.customer?.fullName,
-                            status: 'Shipped',
-                            estimatedDelivery: '6-8 business days',
-                          }),
-                        }).catch(() => {});
-                      }
+                      const data = await resp.json().catch(() => null);
+                      if (!resp.ok) throw new Error(data?.error || 'PATCH failed');
+                      trackEmailResult(data);
                       shippedCount++;
                     } catch (err) {
                       console.error(`Failed to ship order ${order.id}:`, err);
@@ -4384,7 +4445,7 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                       const trackingLink = entry.trackingLink.trim() ||
                         buildTrackingLink(entry.carrier, entry.trackingNumber);
                       const now = new Date().toISOString();
-                      await fetch(`/api/orders/${order.id}`, {
+                      const resp = await fetch(`/api/orders/${order.id}`, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -4395,23 +4456,9 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                           trackingLink,
                         }),
                       });
-                      // Only email website orders, not eBay
-                      if (order.channel !== 'ebay') {
-                        await fetch('/api/orders/send-emails', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            type: 'shipping',
-                            orderId: order.id,
-                            customerEmail: order.customer?.email,
-                            customerName: order.customer?.fullName,
-                            status: 'Shipped',
-                            trackingNumber: entry.trackingNumber.trim(),
-                            carrier: entry.carrier.trim(),
-                            trackingLink,
-                          }),
-                        }).catch(() => {});
-                      }
+                      const data = await resp.json().catch(() => null);
+                      if (!resp.ok) throw new Error(data?.error || 'PATCH failed');
+                      trackEmailResult(data);
                       shippedCount++;
                     } catch (err) {
                       console.error(`Failed to ship order ${order.id}:`, err);
@@ -4423,7 +4470,7 @@ function AdminOrders({ viewOrderId, setViewOrderId, activeTab }: { viewOrderId: 
                   setBulkShipModal(null);
                   if (shippedCount > 0) {
                     activityLogger.action('orders_bulk_shipped', { count: shippedCount });
-                    alert(`${shippedCount} order${shippedCount !== 1 ? 's' : ''} marked as shipped and emailed.`);
+                    alert(`${shippedCount} order${shippedCount !== 1 ? 's' : ''} marked as shipped, ${emailedCount} customer email${emailedCount !== 1 ? 's' : ''} sent${emailFailedCount ? `, ${emailFailedCount} email(s) failed` : ''}.`);
                   }
                 }}
                 disabled={bulkShipping}

@@ -35,6 +35,7 @@ const STATIC_ROUTES = [
   "/support/replace-lost-gate-remote",
   "/contact",
   "/return-policy",
+  "/cancellation-policy",
   "/terms-conditions",
   "/privacy-policy",
   "/shipping-delivery",

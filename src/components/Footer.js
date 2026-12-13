@@ -10,6 +10,7 @@ const policyItems = [
   { href: "/privacy-policy", label: "Privacy Policy" },
   { href: "/shipping-delivery", label: "Shipping & Delivery" },
   { href: "/return-policy", label: "Return Policy" },
+  { href: "/cancellation-policy", label: "Cancellation Policy" },
   { href: "/terms-conditions", label: "Terms & Conditions" },
   { href: "/payment-options", label: "Payment Options" },
 ];

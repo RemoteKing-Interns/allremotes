@@ -44,6 +44,7 @@ export default function ReturnPolicyPage() {
               </ul>
               <p className="mt-4 text-sm text-emerald-700">
                 Resolution will be an <strong>exchange of the product</strong> or a refund at our discretion after inspection.
+                Where a refund is issued, it is for the amount paid minus non-recoverable payment gateway processing and refund charges, which are borne by the customer.
               </p>
             </section>
 
@@ -118,6 +119,25 @@ export default function ReturnPolicyPage() {
                   <div><p className="text-sm font-semibold text-neutral-800">Resolution</p><p className="text-xs text-neutral-500">Exchange of product or refund at our discretion</p></div>
                 </div>
               </div>
+            </section>
+
+            {/* Order Cancellations */}
+            <section className="rounded-2xl border border-violet-200 bg-violet-50 p-6 sm:p-8 lg:col-span-2">
+              <h2 className="text-xl font-bold text-violet-900">Order Cancellations</h2>
+              <p className="mt-3 text-violet-800">
+                Orders can be cancelled <strong>only before they are shipped</strong> — logged-in customers can request cancellation from{" "}
+                <strong>My Account → Orders</strong>, or email us as soon as possible. All cancellation requests are{" "}
+                <strong>reviewed and approved manually</strong>, and approved refunds are initiated manually by our team.{" "}
+                <strong>Once an order has shipped it can no longer be cancelled</strong> and must instead follow the standard
+                returns procedure described on this page.
+              </p>
+              <p className="mt-3 text-violet-800">
+                Refunds for cancelled orders are <strong>not for the full amount paid</strong>: payment gateway processing fees
+                and refund transaction charges are non-recoverable, are deducted from the refund, and are borne by the customer.
+              </p>
+              <p className="mt-3 text-sm text-violet-700">
+                See our full <Link href="/cancellation-policy" className="underline font-semibold hover:text-violet-900">Cancellation Policy</Link> for details.
+              </p>
             </section>
 
             {/* Return Shipping */}

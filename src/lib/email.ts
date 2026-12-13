@@ -503,6 +503,46 @@ export async function sendReturnRequestEmail({
   });
 }
 
+// Cancellation request notification for admin — approval and refund are always manual
+export async function sendCancellationRequestEmail({
+  to,
+  orderId,
+  customerName,
+  customerEmail,
+  total,
+  note,
+}: {
+  to: string;
+  orderId: string;
+  customerName: string;
+  customerEmail: string;
+  total?: number;
+  note?: string;
+}) {
+  const content = `
+    <h2>New Cancellation Request</h2>
+    <p>A customer has requested to cancel their order. Approval and any refund must be processed manually.</p>
+
+    ${emailInfoBox(`
+      <strong style="color:${BRAND.teal};">Order ID:</strong> #${orderId}<br>
+      <strong style="color:${BRAND.teal};">Customer:</strong> ${customerName}<br>
+      <strong style="color:${BRAND.teal};">Email:</strong> ${customerEmail}
+      ${typeof total === 'number' ? `<br><strong style="color:${BRAND.teal};">Order Total:</strong> <span style="color:${BRAND.red};font-weight:700;">AU$${total.toFixed(2)}</span>` : ''}
+      ${note ? `<br><strong style="color:${BRAND.teal};">Customer note:</strong> ${note}` : ''}
+    `)}
+
+    <p style="color:#444;font-size:15px;">Per the cancellation policy, refunds for cancelled orders are issued <strong>minus payment gateway processing and refund charges</strong>, which are borne by the customer.</p>
+
+    ${emailCta(`${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.allremotes.com.au'}/admin`, 'Review Cancellation')}
+  `;
+
+  return sendEmail({
+    to,
+    subject: `Cancellation Request - Order #${orderId}`,
+    html: baseTemplate(content, 'Cancellation Request'),
+  });
+}
+
 // New order notification for admin
 export async function sendNewOrderNotification({
   to,

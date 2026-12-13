@@ -442,9 +442,15 @@ export async function printLabel(options: PrintLabelOptions): Promise<PrintLabel
     }
 
     const configuredPrinter = options.printerName || getSelectedDymoPrinter();
-    const printer = configuredPrinter ? printers.find((candidate) => candidate.name === configuredPrinter) : printers[0];
+    const printer = configuredPrinter
+      ? printers.find((candidate) => candidate.name === configuredPrinter)
+      : (printers.find((candidate) => candidate.isConnected) || printers[0]);
     if (!printer) {
       throw new Error(`Selected DYMO printer "${configuredPrinter}" is unavailable. Open Printer Setup and select a connected printer.`);
+    }
+    if (!printer.isConnected) {
+      const fallback = printers.find((c) => c.isConnected);
+      throw new Error(`Selected DYMO printer "${printer.name}" is offline.${fallback ? ` Switch to "${fallback.name}" in Printer Setup.` : " Power on the printer and try again."}`);
     }
     const printerName = printer.name;
 
@@ -508,9 +514,15 @@ export async function printLabels(optionsList: PrintLabelOptions[]): Promise<Pri
     throw new Error('No DYMO printers found. Ensure DYMO LabelWriter is connected.');
   }
   const configuredPrinter = optionsList[0].printerName || getSelectedDymoPrinter();
-  const printer = configuredPrinter ? printers.find((c) => c.name === configuredPrinter) : printers[0];
+  const printer = configuredPrinter
+    ? printers.find((c) => c.name === configuredPrinter)
+    : (printers.find((c) => c.isConnected) || printers[0]);
   if (!printer) {
     throw new Error(`Selected DYMO printer "${configuredPrinter}" is unavailable. Open Printer Setup and select a connected printer.`);
+  }
+  if (!printer.isConnected) {
+    const fallback = printers.find((c) => c.isConnected);
+    throw new Error(`Selected DYMO printer "${printer.name}" is offline.${fallback ? ` Switch to "${fallback.name}" in Printer Setup.` : " Power on the printer and try again."}`);
   }
   const printerName = printer.name;
 

@@ -16,6 +16,7 @@ const SEARCH_PAGES = [
   { title: "Track your order", href: "/account/orders", keys: "track tracking parcel delivery status order where" },
   { title: "Shipping & delivery", href: "/shipping-delivery", keys: "shipping delivery postage cost time express tracked australia" },
   { title: "Returns & refunds", href: "/return-policy", keys: "return refund exchange warranty money back" },
+  { title: "Cancellation policy", href: "/cancellation-policy", keys: "cancel cancellation order refund fee charges" },
   { title: "Payment options", href: "/payment-options", keys: "payment pay afterpay zip klarna card instalments" },
   { title: "Contact us", href: "/contact", keys: "contact phone email help support talk" },
   { title: "Your account", href: "/account", keys: "account login orders profile password" },

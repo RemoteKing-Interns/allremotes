@@ -89,21 +89,22 @@ const OrdersActivity = () => {
   };
 
   const handleCancelOrder = async (order) => {
-    if (!confirm(`Are you sure you want to cancel order ${order.id}?`)) return;
+    if (!confirm(`Request cancellation of order ${order.id}?\n\nCancellation requests are reviewed manually by our team. If approved, the refund is processed manually and is issued minus non-recoverable payment gateway processing and refund charges. See our Cancellation Policy for details.`)) return;
 
     try {
       const resp = await fetch(`/api/orders/${order.id}`, {
-        method: 'PATCH',
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'cancelled' })
+        body: JSON.stringify({ action: 'requestCancellation', email })
       });
 
-      if (!resp.ok) throw new Error('Failed to cancel order');
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(data?.error || 'Failed to submit cancellation request');
 
       // Update local state
-      setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: 'cancelled' } : o));
+      setOrders(prev => prev.map(o => o.id === order.id ? { ...o, cancellationRequest: data?.cancellationRequest || { status: 'pending', requestedAt: new Date().toISOString() } } : o));
     } catch (err) {
-      alert(err?.message || 'Failed to cancel order');
+      alert(err?.message || 'Failed to submit cancellation request');
     }
   };
 
@@ -163,6 +164,7 @@ const OrdersActivity = () => {
               const isDeliveredOrShipped = status === "delivered" || status === "shipped" || status === "customer_received";
               const canCancel = canCancelOrder(order);
               const canMark = canMarkReceived(order);
+              const crStatus = order.cancellationRequest?.status;
               
               return (
                 <div key={order.id} className={tw.card}>
@@ -206,14 +208,27 @@ const OrdersActivity = () => {
                       <button className={btn.outlineDangerSm} disabled title="Invoice downloads coming soon">
                         Download Invoice
                       </button>
-                      {canCancel && (
+                      {canCancel && crStatus === "pending" && (
+                        <span
+                          className="inline-flex items-center justify-center rounded-full border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-700"
+                          title="Your cancellation request is being reviewed by our team"
+                        >
+                          Cancellation Requested
+                        </span>
+                      )}
+                      {canCancel && crStatus !== "pending" && (
                         <button
                           className="inline-flex items-center justify-center rounded-full border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 hover:text-rose-800"
                           onClick={() => handleCancelOrder(order)}
-                          title="Cancel this order"
+                          title="Request cancellation of this order"
                         >
-                          Cancel Order
+                          Request Cancellation
                         </button>
+                      )}
+                      {canCancel && crStatus === "rejected" && (
+                        <p className="mt-2 w-full text-xs text-neutral-500">
+                          A previous cancellation request was declined — the order may already be on its way. Contact us if unsure.
+                        </p>
                       )}
                       {canMark && (
                         <button
@@ -422,7 +437,7 @@ function ReturnRequestModal({ order, user, onClose }) {
                 <li>We review your request in 1–2 business days</li>
                 <li>If approved, you ship the item back at your expense</li>
                 <li>We inspect within 10–15 business days of receiving it</li>
-                <li>Resolution: exchange or refund at our discretion</li>
+                <li>Resolution: exchange or refund at our discretion — refunds are issued minus non-recoverable payment gateway processing and refund charges</li>
               </ul>
             </div>
             <button onClick={onClose} className={`${btn.gradient} mt-6`}>Close</button>
@@ -444,6 +459,7 @@ function ReturnRequestModal({ order, user, onClose }) {
           <p className="text-xs text-blue-800">
             <strong>12-Month Warranty:</strong> We accept claims for faulty or stopped-working products within 12 months of shipment.
             Items with physical damage are not covered. Resolution is an exchange or refund at our discretion.
+            Where a refund is issued, it will be for the amount paid minus non-recoverable payment gateway processing and refund charges, which are borne by the customer.
           </p>
         </div>
 

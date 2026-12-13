@@ -254,17 +254,48 @@ export async function POST(request: Request) {
   }
 }
 
+// Customers may only confirm receipt of their own order, and only once it is
+// genuinely on its way — ownership is proven by the customer email matching the
+// order (same trust level as the order lookup).
+async function canCustomerMarkReceived(orderId: string, email: string): Promise<boolean> {
+  const SHIPPED_STATUSES = new Set(["shipped", "delivered"]);
+  const cleanEmail = email.trim().toLowerCase();
+  try {
+    if (mongoEnabled()) {
+      const db = await getDb();
+      const order = await db.collection("orders").findOne({ id: orderId });
+      if (!order) return false;
+      return (
+        SHIPPED_STATUSES.has(String((order as any).status || "").toLowerCase()) &&
+        String((order as any).customer?.emailHash || "") === emailHash(cleanEmail)
+      );
+    }
+    const order = readOrdersFile().find((o: any) => o.id === orderId);
+    if (!order) return false;
+    return (
+      SHIPPED_STATUSES.has(String((order as any).status || "").toLowerCase()) &&
+      String((order as any).customer?.email || "").trim().toLowerCase() === cleanEmail
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function PUT(request: Request) {
   try {
     const { orderId, status, trackingNumber, customerEmail, payment } = await request.json();
 
-    // Status changes are admin-only. The public order-success flow only marks
-    // payment succeeded — and only with a Stripe-verified paid session.
+    // Status changes are admin-only, with two narrow public exceptions:
+    //  - the order-success flow marks payment succeeded, with a Stripe-verified paid session
+    //  - a customer marks their own shipped order as received, proven by email match
     const isAdmin = !!(await getAdminSession(request));
     const sessionId = payment?.sessionId;
     if (!isAdmin) {
-      // Public flow can only confirm payment (processing/paid) — never shipped/refunded/etc.
-      if (!["paid", "processing"].includes(status) || !(await verifyPaidStripeSession(sessionId))) {
+      let allowed = ["paid", "processing"].includes(status) && (await verifyPaidStripeSession(sessionId));
+      if (!allowed && status === "customer_received" && orderId && customerEmail) {
+        allowed = await canCustomerMarkReceived(String(orderId), String(customerEmail));
+      }
+      if (!allowed) {
         return NextResponse.json(
           { error: "Unauthorized" },
           { status: 401, headers: CORS_HEADERS }

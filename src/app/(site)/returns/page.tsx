@@ -151,7 +151,7 @@ export default function GuestReturnsPage() {
               <li>We review your request in 1–2 business days</li>
               <li>If approved, you ship the item back at your expense</li>
               <li>We inspect within 10–15 business days of receiving it</li>
-              <li>Resolution: exchange or refund at our discretion</li>
+              <li>Resolution: exchange or refund at our discretion — refunds are issued minus non-recoverable payment gateway processing and refund charges</li>
             </ul>
           </div>
           <Link href="/" className="mt-6 inline-flex items-center justify-center rounded-lg bg-primary px-6 py-2.5 text-sm font-bold text-white hover:bg-primary-dark transition">
@@ -234,6 +234,7 @@ export default function GuestReturnsPage() {
               <p className="text-xs text-blue-800">
                 <strong>12-Month Warranty:</strong> Claims accepted for faulty or stopped-working products within 12 months of shipment.
                 Items with physical damage are not covered. Resolution is exchange or refund at our discretion.
+                Where a refund is issued, it will be for the amount paid minus non-recoverable payment gateway processing and refund charges, which are borne by the customer.
               </p>
             </div>
 
