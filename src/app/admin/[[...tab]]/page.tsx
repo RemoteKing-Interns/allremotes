@@ -959,6 +959,15 @@ const AdminContent = () => {
 
         {/* Page Content — only the active tab is mounted; inactive tabs are unmounted to save DOM nodes and API calls */}
         <main className="flex-1 overflow-y-auto bg-[#f8f9ff] p-4 sm:p-6">
+          {/* TEMPORARY holiday reminder — remove together with src/lib/holiday-notice.ts */}
+          <div className="mb-4 rounded-lg border-2 border-red-600 bg-red-50 px-4 py-3 text-sm text-red-900">
+            <p className="font-bold">⏰ REMINDER — holiday closure mode is LIVE</p>
+            <p className="mt-1">
+              Customers currently see the Christmas closure banner on every page and in every order email
+              (closed 24 Dec – 11 Jan, orders ship Mon 11 Jan). When you&apos;re back, remove it — just ask Devin:
+              <em> &quot;remove the holiday closure notice&quot;</em> (or delete <code>src/lib/holiday-notice.ts</code> and its usages).
+            </p>
+          </div>
           {/* Permission guard fallback */}
           {activeTab !== 'profile' && !navItems.some(n => n.id === activeTab) && (
             <div className="flex flex-col items-center justify-center h-64 text-center">

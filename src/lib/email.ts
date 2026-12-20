@@ -1,5 +1,7 @@
 import nodemailer from 'nodemailer';
 import { buildTrackingLink } from './tracking';
+// TEMPORARY — holiday closure notice, remove with src/lib/holiday-notice.ts
+import { isHolidayNoticeActive, HOLIDAY_NOTICE_HEADING, HOLIDAY_NOTICE_MESSAGE } from './holiday-notice';
 
 // Email configuration from environment variables
 const SMTP_HOST = process.env.SMTP_HOST || '';
@@ -121,6 +123,7 @@ export const baseTemplate = (content: string, title: string, preheader = '') => 
           <tr>
             <td style="background:#ffffff;border:1px solid ${BRAND.line};border-radius:14px;padding:34px 32px;font-family:${FONT};font-size:15px;line-height:1.7;color:${BRAND.ink};">
               <p style="margin:0 0 22px;font-size:11px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase;color:${BRAND.teal};text-align:center;">${title}</p>
+              ${isHolidayNoticeActive() ? `<div style="background:#C0392B;color:#ffffff;border-radius:8px;padding:12px 16px;margin:0 0 20px;text-align:center;"><p style="margin:0;font-size:14px;font-weight:800;color:#ffffff;">${HOLIDAY_NOTICE_HEADING}</p><p style="margin:4px 0 0;font-size:13px;line-height:1.5;color:#ffffff;">${HOLIDAY_NOTICE_MESSAGE}</p></div>` : ''}
               ${content}
             </td>
           </tr>
