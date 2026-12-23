@@ -97,6 +97,12 @@ function toItem(product: FeedProduct, siteUrl: string): string | null {
     `      <g:price>${(onSale ? compare : price).toFixed(2)} AUD</g:price>`,
     ...(onSale ? [`      <g:sale_price>${price.toFixed(2)} AUD</g:sale_price>`] : []),
     `      <g:availability>${availability}</g:availability>`,
+    // Free untracked letter shipping applies to everything sold today (all small parts).
+    // If bulky items are ever stocked, carve them out in GMC or per-item here.
+    `      <g:shipping>`,
+    `        <g:country>AU</g:country>`,
+    `        <g:price>0.00 AUD</g:price>`,
+    `      </g:shipping>`,
     `      <g:condition>new</g:condition>`,
     `      <g:brand>${escapeXml(brand)}</g:brand>`,
     // Aftermarket/compatible parts carry no GTIN; SKU stands in as MPN
