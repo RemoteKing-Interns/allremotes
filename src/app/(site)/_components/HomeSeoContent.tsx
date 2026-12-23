@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BLOG_POSTS } from "@/lib/blog-posts";
 
 export default function HomeSeoContent() {
   return (
@@ -134,6 +135,27 @@ export default function HomeSeoContent() {
 
               </div>
             </details>
+
+            <h3 className="text-xl font-semibold tracking-tight text-neutral-900 sm:text-2xl">
+              Remote Guides &amp; Programming Help
+            </h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {BLOG_POSTS.slice(0, 6).map((post) => (
+                <Link
+                  key={post.slug}
+                  href={`/blog/${post.slug}`}
+                  className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 transition hover:border-primary/30 hover:bg-white"
+                >
+                  <span className="block text-base font-semibold text-primary">{post.title}</span>
+                  <span className="mt-2 block text-sm text-neutral-600">{post.excerpt}</span>
+                </Link>
+              ))}
+            </div>
+            <p>
+              <Link href="/blog" className="font-semibold text-primary hover:underline">
+                View all guides and troubleshooting articles →
+              </Link>
+            </p>
 
             <h3 className="text-xl font-semibold tracking-tight text-neutral-900 sm:text-2xl">
               Shop by Category

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BLOG_POSTS, getBlogPost } from "@/lib/blog-posts";
+import { BLOG_POSTS, getBlogPost, type BlogPost } from "@/lib/blog-posts";
 import { getSiteUrl } from "@/lib/site-url";
+import { getPublicProducts } from "@/lib/public-site";
+import ProductCard from "@/components/ProductCard";
 
 export function generateStaticParams() {
   return BLOG_POSTS.map((post) => ({ slug: post.slug }));
@@ -97,6 +99,62 @@ function ArticleJsonLd({ post }: { post: ReturnType<typeof getBlogPost> }) {
   );
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Brand-matched products for the post — internal-linking + conversion block.
+// Fault-tolerant: if product data can't load (e.g. build-time without Mongo),
+// the post renders without it.
+async function getRelatedProducts(post: BlogPost): Promise<{ products: any[]; brand: string | null }> {
+  try {
+    const products = await getPublicProducts();
+    const inStock = products.filter((p) => p.inStock !== false);
+    const isRemote = (p: any) => /remote/i.test(p.name || "");
+    const text = `${post.title} ${post.keywords.join(" ")} ${post.content}`.toLowerCase();
+
+    const brands = Array.from(
+      new Set(products.map((p) => (p.brand || "").trim()).filter((b) => b.length >= 3))
+    );
+    const scored = brands
+      .map((brand) => {
+        const matches = text.match(new RegExp(`\\b${escapeRegExp(brand.toLowerCase())}\\b`, "g"));
+        return { brand, count: matches ? matches.length : 0 };
+      })
+      .filter((x) => x.count > 0)
+      .sort((a, b) => b.count - a.count);
+
+    let picks: any[] = [];
+    let matchedBrand: string | null = null;
+    for (const { brand } of scored.slice(0, 2)) {
+      const brandProducts = inStock.filter(
+        (p) => (p.brand || "").trim().toLowerCase() === brand.toLowerCase() && isRemote(p)
+      );
+      if (brandProducts.length > 0) {
+        matchedBrand = matchedBrand || brand;
+        picks.push(...brandProducts);
+      }
+      if (picks.length >= 4) break;
+    }
+
+    // Generic posts (no dominant brand): fall back to garage remotes
+    if (picks.length === 0) {
+      picks = inStock.filter((p) => {
+        const cat = `${(p as any).cat1 || ""} ${typeof p.category === "string" ? p.category : ""}`;
+        return /garage/i.test(cat) && isRemote(p);
+      });
+    }
+
+    picks = picks.slice(0, 4).map((p) => {
+      const { description, features, ...rest } = p as any;
+      return JSON.parse(JSON.stringify(rest));
+    });
+    return { products: picks, brand: matchedBrand };
+  } catch {
+    return { products: [], brand: null };
+  }
+}
+
 export default async function BlogPostPage({
   params,
 }: {
@@ -107,6 +165,7 @@ export default async function BlogPostPage({
   if (!post) notFound();
 
   const paragraphs = post.content.split("\n\n");
+  const { products: relatedProducts, brand: relatedBrand } = await getRelatedProducts(post);
 
   return (
     <>
@@ -189,6 +248,22 @@ export default async function BlogPostPage({
                     );
                   })}
                 </div>
+
+                {relatedProducts.length > 0 && (
+                  <div className="mt-12">
+                    <h2 className="text-2xl font-semibold tracking-tight text-neutral-900 sm:text-3xl">
+                      {relatedBrand ? `Shop ${relatedBrand} Remotes` : "Shop Replacement Remotes"}
+                    </h2>
+                    <p className="mt-2 text-sm text-neutral-600">
+                      In stock now — fast shipping Australia-wide, 12-month warranty, 30-day returns.
+                    </p>
+                    <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+                      {relatedProducts.map((product) => (
+                        <ProductCard key={String(product.id)} product={product} />
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-12 rounded-2xl border border-neutral-200 bg-neutral-50 p-6 sm:p-8">
                   <h3 className="text-lg font-semibold text-neutral-900">Need a Replacement Remote?</h3>
